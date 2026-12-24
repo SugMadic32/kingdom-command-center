@@ -39,10 +39,61 @@ alliancesRouter.post('/', requirePerm('alliance_manager'), h(async (req, res) =>
   const b = z.object({
     tag: z.string().trim().min(2).max(6).regex(/^[A-Za-z0-9]+$/, 'letters and numbers only'),
     name: z.string().trim().min(2).max(60), description: z.string().max(1000).default(''),
+    leader_user_id: z.number().int().positive().nullable().optional(),
   }).parse(req.body);
+  if (await one('SELECT 1 FROM alliances WHERE upper(tag) = $1', [b.tag.toUpperCase()])) throw bad('An alliance with this tag already exists.');
+  if (b.leader_user_id) await checkLeaderCandidate(b.leader_user_id, null);
   const a = await one('INSERT INTO alliances (tag, name, description) VALUES ($1,$2,$3) RETURNING *', [b.tag.toUpperCase(), b.name, b.description]);
+  if (b.leader_user_id) await makeLeader(a.id, b.leader_user_id);
   await audit(req.user!.id, 'create', 'alliance', a.id, b, a.id);
   res.status(201).json({ alliance: a });
+}));
+
+/** Players without an alliance, for choosing an R5 when creating an alliance. Kingdom admin only. */
+alliancesRouter.get('/free-players', requirePerm('alliance_manager'), h(async (req, res) => {
+  const term = `%${String(req.query.q ?? '').slice(0, 40)}%`;
+  res.json({ users: await q(
+    `SELECT u.id, u.display_name, u.ingame_name FROM users u
+      WHERE u.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM alliance_members am WHERE am.user_id = u.id)
+        AND (u.display_name ILIKE $1 OR u.ingame_name ILIKE $1) ORDER BY u.display_name LIMIT 20`, [term]) });
+}));
+
+/** A new R5 must be an active account that is not in another alliance. */
+async function checkLeaderCandidate(userId: number, allianceId: number | null) {
+  const u = await one('SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL', [userId]);
+  if (!u) throw notFound('Player');
+  const m = await one<{ alliance_id: number }>('SELECT alliance_id FROM alliance_members WHERE user_id = $1', [userId]);
+  if (m && m.alliance_id !== allianceId) throw bad('This player is in another alliance. They must leave it first.');
+}
+
+/** Makes one player R5. The old R5 (if any) becomes R4, so there is always exactly one R5. */
+async function makeLeader(allianceId: number, userId: number) {
+  await q(`UPDATE alliance_members SET rank = 'R4' WHERE alliance_id = $1 AND rank = 'R5' AND user_id <> $2`, [allianceId, userId]);
+  await q(`INSERT INTO alliance_members (user_id, alliance_id, rank) VALUES ($1,$2,'R5')
+           ON CONFLICT (user_id) DO UPDATE SET rank = 'R5'`, [userId, allianceId]);
+}
+
+/** Kingdom admin chooses (or changes) the R5 of an alliance. */
+alliancesRouter.put('/:id/leader', requirePerm('alliance_manager'), h(async (req, res) => {
+  const id = intParam(req.params.id);
+  if (!await one('SELECT 1 FROM alliances WHERE id = $1', [id])) throw notFound('Alliance');
+  const b = z.object({ user_id: z.number().int().positive() }).parse(req.body);
+  await checkLeaderCandidate(b.user_id, id);
+  await makeLeader(id, b.user_id);
+  await audit(req.user!.id, 'set_leader', 'alliance', id, b, id);
+  res.json({ ok: true });
+}));
+
+/** Delete an alliance. Player accounts stay; they just leave the alliance. Kingdom admin only. */
+alliancesRouter.delete('/:id', requirePerm('alliance_manager'), h(async (req, res) => {
+  const id = intParam(req.params.id);
+  const a = await one<{ tag: string; name: string }>('SELECT tag, name FROM alliances WHERE id = $1', [id]);
+  if (!a) throw notFound('Alliance');
+  await q(`UPDATE upgrade_plans SET shared_with_alliance = FALSE
+            WHERE owner_id IN (SELECT user_id FROM alliance_members WHERE alliance_id = $1)`, [id]);
+  await q('DELETE FROM alliances WHERE id = $1', [id]);
+  await audit(req.user!.id, 'delete', 'alliance', id, a, null);
+  res.json({ ok: true });
 }));
 
 alliancesRouter.get('/:id', h(async (req, res) => {

@@ -402,3 +402,11 @@ a.list-row:hover { text-decoration: none; color: var(--gold); }
 .preview-wrap { max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); margin: 0; }
 .inline-link { padding: 2px 6px; min-height: 0; margin-left: 6px; font-size: 0.8rem; }
 .modal:has(.preview-wrap) { width: min(820px, calc(100vw - 24px)); }
+
+/* Player picker (alliance R5 / add member) */
+.picker-list { max-height: 240px; overflow-y: auto; }
+.list-row.picked { border: 1px solid var(--line, #333); border-radius: 8px; padding: 0.4rem 0.6rem; }
+.list-row.picked svg { vertical-align: -2px; color: var(--gold, #d4a72c); }
+/* A table cell must stay a table cell, or its row border breaks */
+td.row-actions { display: table-cell; text-align: right; white-space: nowrap; }
+td.row-actions > * + * { margin-left: 8px; }

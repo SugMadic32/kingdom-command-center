@@ -402,6 +402,37 @@ check('edit a row', (await admin.req('PUT', `/planning/roster/${dr.id}`, { allia
 check('replace list', (await admin.req('POST', '/planning/roster/import', { rows: [{ name: 'Only one', truegold: 1 }], replace: true })).status === 200 &&
   (await admin.req('GET', '/planning/roster')).body.rows.length === 1);
 
+console.log('Alliance R5 and delete');
+const r5c = new Client(), p1 = new Client(), p2 = new Client();
+await reg(r5c, 'r5new@example.com', 'NewR5'); await reg(p1, 'p1@example.com', 'PlayerOne'); await reg(p2, 'p2@example.com', 'PlayerTwo');
+const nid: Record<string, number> = {};
+for (const [c, k] of [[r5c, 'r5'], [p1, 'p1'], [p2, 'p2']] as const) nid[k] = (await c.req('GET', '/auth/me')).body.user.id;
+check('admin searches free players', (await admin.req('GET', '/alliances/free-players?q=NewR5')).body.users.some((u: any) => u.id === nid.r5));
+check('R5 cannot use admin player search', (await leader.req('GET', '/alliances/free-players')).status === 403);
+check('duplicate tag rejected', (await admin.req('POST', '/alliances', { tag: 'gto', name: 'Copy' })).status === 400);
+const nal = (await admin.req('POST', '/alliances', { tag: 'NEW', name: 'New One', leader_user_id: nid.r5 })).body.alliance;
+const nd = (await r5c.req('GET', `/alliances/${nal.id}`)).body;
+check('alliance created with chosen R5', nd.members.length === 1 && nd.members[0].rank === 'R5' && nd.viewer.can_manage === true);
+check('cannot make player in another alliance R5', (await admin.req('POST', '/alliances', { tag: 'BAD2', name: 'Bad', leader_user_id: ids.member })).status === 400);
+check('new R5 sees free players for own alliance', (await r5c.req('GET', `/alliances/${nal.id}/candidates?q=Player`)).body.users.length === 2);
+check('new R5 adds player to own alliance', (await r5c.req('POST', `/alliances/${nal.id}/members`, { user_id: nid.p1, rank: 'R1' })).status === 201);
+check('new R5 cannot add to other alliance', (await r5c.req('POST', `/alliances/${gto.id}/members`, { user_id: nid.p2 })).status === 403);
+check('new R5 cannot see other alliance candidates', (await r5c.req('GET', `/alliances/${gto.id}/candidates`)).status === 403);
+check('R5 cannot delete alliance', (await r5c.req('DELETE', `/alliances/${nal.id}`)).status === 403);
+check('R5 cannot change R5', (await r5c.req('PUT', `/alliances/${nal.id}/leader`, { user_id: nid.p1 })).status === 403);
+check('R5 cannot create alliance', (await r5c.req('POST', '/alliances', { tag: 'R5X', name: 'Mine' })).status === 403);
+check('R5 is not admin (admin page blocked)', (await r5c.req('GET', '/admin/users')).status === 403);
+check('R5 cannot give self admin permissions', (await r5c.req('PUT', `/admin/users/${nid.r5}/permissions`, { permissions: ['alliance_manager'] })).status === 403);
+check('admin changes R5', (await admin.req('PUT', `/alliances/${nal.id}/leader`, { user_id: nid.p1 })).status === 200);
+const nd2 = (await admin.req('GET', `/alliances/${nal.id}`)).body.members;
+check('old R5 becomes R4, one R5 only', nd2.filter((m: any) => m.rank === 'R5').length === 1 &&
+  nd2.find((m: any) => m.id === nid.p1).rank === 'R5' && nd2.find((m: any) => m.id === nid.r5).rank === 'R4');
+check('member cannot delete alliance', (await member.req('DELETE', `/alliances/${nal.id}`)).status === 403);
+check('admin deletes alliance', (await admin.req('DELETE', `/alliances/${nal.id}`)).status === 200);
+check('alliance gone', (await admin.req('GET', `/alliances/${nal.id}`)).status === 404);
+check('players kept and free again', (await admin.req('GET', '/alliances/free-players?q=Player')).body.users.length === 2 &&
+  (await p1.req('GET', '/auth/me')).body.user.alliance_id == null);
+
 console.log('Account deletion');
 const del = new Client();
 await del.req('POST', '/auth/login', { email: 'other@example.com', password: 'correct-horse-1' });
