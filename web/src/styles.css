@@ -410,3 +410,25 @@ a.list-row:hover { text-decoration: none; color: var(--gold); }
 /* A table cell must stay a table cell, or its row border breaks */
 td.row-actions { display: table-cell; text-align: right; white-space: nowrap; }
 td.row-actions > * + * { margin-left: 8px; }
+
+/* Slot comments */
+.slot-apply { flex-wrap: nowrap; }
+.slot-comment { flex: 1 1 auto; min-width: 0; max-width: 420px; }
+.slot-main .cell-actions.slot-apply > :last-child { margin-left: 0; }
+.slot-note { grid-column: 2 / -1; display: flex; align-items: center; gap: 8px; font-size: 0.9rem; color: var(--text); }
+.slot-note svg { color: var(--muted); flex: none; }
+.slot-note .link-btn { margin-left: auto; }
+.applicant-note { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 0.9rem; }
+.applicant-note svg { color: var(--muted); flex: none; }
+.cell-note { display: flex; align-items: center; gap: 5px; margin-top: 4px; padding: 0; border: 0; background: none; color: var(--text);
+  font: inherit; font-size: 0.82rem; text-align: left; cursor: pointer; max-width: 100%; overflow-wrap: anywhere; }
+.cell-note:disabled { cursor: default; }
+.cell-note.empty { color: var(--muted); }
+.cell-note svg { color: var(--muted); flex: none; }
+@media (max-width: 640px) {
+  .slot-apply { flex-wrap: wrap; }
+  .slot-comment { max-width: none; flex-basis: 100%; }
+  .slot-note { grid-column: 1 / -1; }
+}
+.link-btn { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px; border: 0; background: none; color: var(--gold); font: inherit; font-size: 0.85rem; cursor: pointer; border-radius: var(--radius-sm); }
+.link-btn:hover { text-decoration: underline; }

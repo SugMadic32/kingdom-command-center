@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Check, ClipboardCopy, Download, LayoutGrid, Plus, Rows3, Settings2, Trash2, User, X } from 'lucide-react';
+import { Check, ClipboardCopy, Download, LayoutGrid, MessageSquare, Pencil, Plus, Rows3, Settings2, Trash2, User, X } from 'lucide-react';
 import { api, download, fmtTime, fmtUtc, isoToLocalInput, localInputToIso } from '../lib/api';
 import { useLoad, useSession } from '../lib/session';
 import { locale, t } from '../lib/i18n';
@@ -241,6 +241,10 @@ export function AppointmentDetail() {
   const [assign, setAssign] = useState<null | { position: any; slot: string }>(null);
   const [editing, setEditing] = useState(false);
   const [copyText, setCopyText] = useState<string | null>(null);
+  /** Comment typed in a free slot's box, before Apply/Book. Keyed by slot. */
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  /** Comment window: used to edit a comment, and to apply from the compact table view. */
+  const [noteEdit, setNoteEdit] = useState<null | { title: string; initial: string; action: string; save: (note: string) => Promise<boolean> }>(null);
   const { busy, run } = useAction();
   const { confirm, node } = useConfirm();
   const now = useNow();
@@ -258,12 +262,22 @@ export function AppointmentDetail() {
   const mySlots = useMemo(() => new Set((d?.bookings ?? []).filter((b: any) => b.user_id === user!.id).map((b: any) => new Date(b.slot_start).toISOString())), [d, user]);
 
   const reload = state.reload;
-  const book = async (position: any, slot: string, userId?: number) => {
-    if (await run(() => api(`/appointments/schedules/${id}/bookings`, { body: { position_id: position.id, slot_start: slot, ...(userId ? { user_id: userId } : {}) } }),
-      userId && userId !== user!.id ? t('Member assigned') : t('Slot booked'))) reload();
+  const clearDraft = (position: any, slot: string) => setDrafts((m) => { const c = { ...m }; delete c[key(position.id, slot)]; return c; });
+  const book = async (position: any, slot: string, userId?: number, note = '') => {
+    const ok = await run(() => api(`/appointments/schedules/${id}/bookings`, { body: { position_id: position.id, slot_start: slot, note, ...(userId ? { user_id: userId } : {}) } }),
+      userId && userId !== user!.id ? t('Member assigned') : t('Slot booked'));
+    if (ok) { clearDraft(position, slot); reload(); }
+    return !!ok;
   };
-  const apply = async (position: any, slot: string) => {
-    if (await run(() => api(`/appointments/schedules/${id}/applications`, { body: { position_id: position.id, slot_start: slot } }), t('Applied. The King will choose.'))) reload();
+  const apply = async (position: any, slot: string, note = '') => {
+    const ok = await run(() => api(`/appointments/schedules/${id}/applications`, { body: { position_id: position.id, slot_start: slot, note } }), t('Applied. The King will choose.'));
+    if (ok) { clearDraft(position, slot); reload(); }
+    return !!ok;
+  };
+  const saveNote = async (path: string, note: string) => {
+    const ok = await run(() => api(path, { method: 'PATCH', body: { note } }), t('Comment saved'));
+    if (ok) reload();
+    return !!ok;
   };
   const withdraw = async (app: any) => {
     if (await run(() => api(`/appointments/applications/${app.id}`, { method: 'DELETE' }), t('Application withdrawn'))) reload();
@@ -330,16 +344,59 @@ export function AppointmentDetail() {
             <Button variant="quiet" onClick={() => setAssign({ position: p, slot: sl })}>{t('Assign')}</Button>
           </span>;
         }
-        if (applyMode) {
-          if (myApp) return <span className="cell-actions">{countBadge}<Button variant="quiet" busy={busy} onClick={() => withdraw(myApp)}>{t('Withdraw')}</Button></span>;
-          const can = s.status === 'open' && !atLimit && !mySlots.has(sl);
-          return <span className="cell-actions">{countBadge}{can
-            ? <Button variant={compact ? 'quiet' : 'primary'} className="apply-btn" busy={busy} onClick={() => apply(p, sl)}>{t('Apply')}</Button>
-            : !compact && <span className="muted small">{mySlots.has(sl) ? t('You already hold a position at this time.') : ''}</span>}</span>;
-        }
-        const canBook = s.status === 'open' && !atLimit && !mySlots.has(sl);
-        return canBook ? <Button variant="quiet" busy={busy} onClick={() => book(p, sl)}>{t('Book')}</Button>
+        const can = s.status === 'open' && !atLimit && !mySlots.has(sl);
+        const label = applyMode ? t('Apply') : t('Book');
+        const send = (note: string) => applyMode ? apply(p, sl, note) : book(p, sl, undefined, note);
+        if (applyMode && myApp) return <span className="cell-actions">{countBadge}
+          {compact && <button className="icon-btn sm" onClick={() => editAppNote(myApp, p, sl)} aria-label={t('Edit comment')} title={myApp.note || t('Add comment')}><MessageSquare size={14} /></button>}
+          <Button variant="quiet" busy={busy} onClick={() => withdraw(myApp)}>{t('Withdraw')}</Button></span>;
+        if (!can) return applyMode
+          ? <span className="cell-actions">{countBadge}{!compact && <span className="muted small">{mySlots.has(sl) ? t('You already hold a position at this time.') : ''}</span>}</span>
           : <span className="muted">{t('Free')}</span>;
+        if (compact) {
+          // Small table cell: the comment box opens in a window
+          return <span className="cell-actions">{countBadge}
+            <Button variant="quiet" className="apply-btn" busy={busy}
+              onClick={() => setNoteEdit({ title: slotTitle(p, sl), initial: '', action: label, save: send })}>{label}</Button></span>;
+        }
+        // Full slot row: the comment box sits right in the slot
+        return <span className="cell-actions slot-apply">
+          {countBadge}
+          <input className="input input-sm slot-comment" value={drafts[k] ?? ''} maxLength={200}
+            onChange={(e) => setDrafts((m) => ({ ...m, [k]: e.target.value }))}
+            onKeyDown={(e) => { if (e.key === 'Enter') send(drafts[k] ?? ''); }}
+            placeholder={t('Comment (e.g. I have 35 days of speedups)')} aria-label={t('Comment for {slot}', { slot: slotTitle(p, sl) })} />
+          <Button variant="primary" className="apply-btn" busy={busy} onClick={() => send(drafts[k] ?? '')}>{label}</Button>
+        </span>;
+      };
+      function slotTitle(p: any, sl: string) {
+        return `${p.name} · ${clock(sl, tz)}–${clock(new Date(new Date(sl).getTime() + len).toISOString(), tz)}`;
+      }
+      function editAppNote(a: any, p: any, sl: string) {
+        setNoteEdit({ title: slotTitle(p, sl), initial: a.note ?? '', action: t('Save comment'), save: (n) => saveNote(`/appointments/applications/${a.id}`, n) });
+      }
+      function editBookingNote(b: any) {
+        const p = d.positions.find((x: any) => x.id === b.position_id);
+        setNoteEdit({ title: slotTitle(p, b.slot_start), initial: b.note ?? '', action: t('Save comment'), save: (n) => saveNote(`/appointments/bookings/${b.id}`, n) });
+      }
+      /** The comment line under a slot: the holder's comment, or my own application's comment. */
+      const commentLine = (p: any, sl: string, b: any) => {
+        if (b) {
+          const canEdit = b.user_id === user!.id || v.can_manage;
+          if (!b.note && !canEdit) return null;
+          return <div className="slot-note">
+            <MessageSquare size={14} aria-hidden />
+            {b.note ? <span>{b.note}</span> : <span className="muted">{t('No comment')}</span>}
+            {canEdit && <button className="link-btn" onClick={() => editBookingNote(b)}><Pencil size={13} aria-hidden /> {b.note ? t('Edit') : t('Add comment')}</button>}
+          </div>;
+        }
+        const myApp = !v.can_manage && (appsCell.get(key(p.id, sl)) ?? []).find((a: any) => a.user_id === user!.id);
+        if (!myApp) return null;
+        return <div className="slot-note">
+          <MessageSquare size={14} aria-hidden />
+          <span>{myApp.note ? <>{t('Your comment:')} {myApp.note}</> : <span className="muted">{t('You applied without a comment.')}</span>}</span>
+          <button className="link-btn" onClick={() => editAppNote(myApp, p, sl)}><Pencil size={13} aria-hidden /> {myApp.note ? t('Edit') : t('Add comment')}</button>
+        </div>;
       };
       const heldCell = (b: any) => {
         const mine = b.user_id === user!.id;
@@ -350,6 +407,15 @@ export function AppointmentDetail() {
           {canCancel && <button className="icon-btn sm" onClick={() => cancel(b)} aria-label={mine ? t('Cancel slot') : t('Remove')}><X size={14} /></button>}
         </span>;
       };
+      /** Comment inside a small table cell. */
+      const cellNote = (b: any) => {
+        const canEdit = b.user_id === user!.id || v.can_manage;
+        if (!b.note && !canEdit) return null;
+        return <button className={`cell-note ${b.note ? '' : 'empty'}`} disabled={!canEdit} onClick={() => editBookingNote(b)}
+          title={canEdit ? t('Edit comment') : undefined}>
+          <MessageSquare size={12} aria-hidden /> {b.note || t('Add comment')}
+        </button>;
+      };
       const applicantsList = (p: any, sl: string) => {
         const k = key(p.id, sl);
         if (!v.can_manage || openCell !== k) return null;
@@ -357,6 +423,7 @@ export function AppointmentDetail() {
           <ul className="applicant-list">{(appsCell.get(k) ?? []).map((a: any) => (
             <li key={a.id}>
               <span><b>{a.ingame_name || a.display_name}</b>{a.alliance_tag && <small className="muted"> [{a.alliance_tag}]</small>}
+                {a.note && <span className="applicant-note"><MessageSquare size={13} aria-hidden /> {a.note}</span>}
                 <small className="muted block">{t('Applied {date}', { date: fmtTime(a.created_at, user!.time_zone) })}</small></span>
               <Button variant="primary" icon={<Check size={15} />} busy={busy} onClick={() => approve(a)}>{t('Appoint')}</Button>
             </li>
@@ -429,6 +496,7 @@ export function AppointmentDetail() {
                           <li key={sl} className={`slot-row ${b ? 'held' : ''} ${b?.user_id === user!.id ? 'mine' : ''} ${isNow ? 'now' : ''}`}>
                             <span className="slot-time">{clock(sl, tz)}–{clock(end, tz)}{zone === 'local' && <small className="muted block">{clock(sl, 'UTC')} UTC</small>}</span>
                             <span className="slot-main">{b ? heldCell(b) : freeCellAction(position, sl)}</span>
+                            {commentLine(position, sl, b)}
                             {!b && applicantsList(position, sl)}
                           </li>
                         )];
@@ -456,7 +524,7 @@ export function AppointmentDetail() {
                           {d.positions.map((p: any) => {
                             const b = byCell.get(key(p.id, sl));
                             return <td key={p.id} className={`appt-cell ${b ? 'taken' : 'free'} ${b?.user_id === user!.id ? 'mine' : ''}`}>
-                              {b ? heldCell(b) : freeCellAction(p, sl, true)}
+                              {b ? <>{heldCell(b)}{cellNote(b)}</> : freeCellAction(p, sl, true)}
                               {!b && applicantsList(p, sl)}
                             </td>;
                           })}
@@ -471,6 +539,7 @@ export function AppointmentDetail() {
           {assign && <AssignModal position={assign.position} slot={assign.slot} tz={user!.time_zone}
             onClose={() => setAssign(null)} onPick={async (uid) => { await book(assign.position, assign.slot, uid); setAssign(null); }} />}
           {editing && <ScheduleForm existing={s} existingPositions={d.positions.map((p: any) => p.id)} onClose={() => setEditing(false)} onSaved={reload} />}
+          {noteEdit && <CommentModal {...noteEdit} onClose={() => setNoteEdit(null)} />}
           {copyText && (
             <Modal title={t('Copy schedule')} onClose={() => setCopyText(null)}>
               <textarea className="input codeblock" rows={14} readOnly value={copyText} onFocus={(e) => e.target.select()} />
@@ -501,6 +570,30 @@ function AssignModal({ position, slot, tz, onClose, onPick }: { position: any; s
           ))}</ul>
         ) : <Empty title={t('No matching players')} />}</Async>
       </div>
+    </Modal>
+  );
+}
+
+/** One comment box: for applying/booking from the table view, and for editing a comment. */
+function CommentModal({ title, initial, action, save, onClose }: { title: string; initial: string; action: string; save: (note: string) => Promise<boolean>; onClose: () => void }) {
+  const [note, setNote] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    const ok = await save(note.trim());
+    setBusy(false);
+    if (ok) onClose();
+  }
+  return (
+    <Modal title={title} onClose={onClose}>
+      <form className="stack" onSubmit={submit}>
+        <Field label={t('Comment')} hint={t('{n}/200. Leaders and the King see this when choosing.', { n: note.length })}>
+          <textarea className="input" rows={3} maxLength={200} value={note} autoFocus
+            onChange={(e) => setNote(e.target.value)} placeholder={t('Comment (e.g. I have 35 days of speedups)')} />
+        </Field>
+        <Button variant="primary" type="submit" busy={busy}>{action}</Button>
+      </form>
     </Modal>
   );
 }

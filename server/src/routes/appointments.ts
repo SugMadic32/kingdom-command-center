@@ -202,7 +202,7 @@ appointmentsRouter.get('/schedules/:id', h(async (req, res) => {
   const mgr = canManage(u);
   // Managers see every applicant; members see counts and their own applications only.
   const applications = await q(
-    `SELECT a.id, a.position_id, a.slot_start, a.user_id, a.created_at, u.display_name, u.ingame_name, al.tag AS alliance_tag
+    `SELECT a.id, a.position_id, a.slot_start, a.user_id, a.created_at, a.note, u.display_name, u.ingame_name, al.tag AS alliance_tag
        FROM appointment_applications a JOIN users u ON u.id = a.user_id
        LEFT JOIN alliance_members am ON am.user_id = u.id LEFT JOIN alliances al ON al.id = am.alliance_id
       WHERE a.schedule_id = $1 AND ($2 OR a.user_id = $3) ORDER BY a.created_at`, [s.id, mgr, u.id]);
@@ -232,7 +232,7 @@ appointmentsRouter.post('/schedules/:id/bookings', h(async (req, res) => {
   const s = await getSchedule(intParam(req.params.id));
   const b = z.object({
     position_id: z.number().int().positive(), slot_start: z.string().datetime({ offset: true }),
-    user_id: z.number().int().positive().optional(), note: z.string().max(200).default(''),
+    user_id: z.number().int().positive().optional(), note: z.string().trim().max(200).default(''),
   }).parse(req.body);
   const mgr = canManage(u);
   const target = b.user_id ?? u.id;
@@ -299,7 +299,8 @@ appointmentsRouter.post('/schedules/:id/applications', h(async (req, res) => {
   const u = req.user!;
   const s = await getSchedule(intParam(req.params.id));
   if (s.status === 'draft' && !canManage(u)) throw notFound('Appointment schedule');
-  const b = z.object({ position_id: z.number().int().positive(), slot_start: z.string().datetime({ offset: true }) }).parse(req.body);
+  const b = z.object({ position_id: z.number().int().positive(), slot_start: z.string().datetime({ offset: true }),
+    note: z.string().trim().max(200).default('') }).parse(req.body);
   const slot = new Date(b.slot_start);
   checkSlot(s, slot);
   if (s.mode !== 'apply') throw bad('This schedule is first come, first served. Use Book.');
@@ -325,8 +326,8 @@ appointmentsRouter.post('/schedules/:id/applications', h(async (req, res) => {
   }
   try {
     const row = await one(
-      'INSERT INTO appointment_applications (schedule_id, position_id, slot_start, user_id) VALUES ($1,$2,$3,$4) RETURNING *',
-      [s.id, b.position_id, slot, u.id]);
+      'INSERT INTO appointment_applications (schedule_id, position_id, slot_start, user_id, note) VALUES ($1,$2,$3,$4,$5) RETURNING *',
+      [s.id, b.position_id, slot, u.id, b.note]);
     await audit(u.id, 'apply', 'appointment_schedule', s.id, { position_id: b.position_id, slot: slot.toISOString() });
     res.status(201).json({ application: row });
   } catch (e: any) {
@@ -344,15 +345,37 @@ appointmentsRouter.delete('/applications/:id', h(async (req, res) => {
   res.json({ ok: true });
 }));
 
+const noteBody = z.object({ note: z.string().trim().max(200) });
+
+/** Change the comment on an application. Only the applicant (or a manager). */
+appointmentsRouter.patch('/applications/:id', h(async (req, res) => {
+  const a = await one<{ id: number; user_id: number; schedule_id: number }>('SELECT id, user_id, schedule_id FROM appointment_applications WHERE id = $1', [intParam(req.params.id)]);
+  if (!a) throw notFound('Application');
+  if (a.user_id !== req.user!.id && !canManage(req.user!)) throw forbidden('You can only edit your own comment.');
+  const b = noteBody.parse(req.body);
+  await q('UPDATE appointment_applications SET note = $2 WHERE id = $1', [a.id, b.note]);
+  res.json({ ok: true });
+}));
+
+/** Change the comment on a held slot. Only the holder (or a manager). */
+appointmentsRouter.patch('/bookings/:id', h(async (req, res) => {
+  const bk = await one<{ id: number; user_id: number }>('SELECT id, user_id FROM appointment_bookings WHERE id = $1', [intParam(req.params.id)]);
+  if (!bk) throw notFound('Booking');
+  if (bk.user_id !== req.user!.id && !canManage(req.user!)) throw forbidden('You can only edit your own comment.');
+  const b = noteBody.parse(req.body);
+  await q('UPDATE appointment_bookings SET note = $2 WHERE id = $1', [bk.id, b.note]);
+  res.json({ ok: true });
+}));
+
 /** The King or a manager picks one applicant. Other applications stay, so the slot can be reassigned later. */
 appointmentsRouter.post('/applications/:id/approve', manager, h(async (req, res) => {
-  const a = await one<{ id: number; user_id: number; schedule_id: number; position_id: number; slot_start: Date }>(
+  const a = await one<{ id: number; user_id: number; schedule_id: number; position_id: number; slot_start: Date; note: string }>(
     'SELECT * FROM appointment_applications WHERE id = $1', [intParam(req.params.id)]);
   if (!a) throw notFound('Application');
   const s = await getSchedule(a.schedule_id);
   try {
-    await q(`INSERT INTO appointment_bookings (schedule_id, position_id, slot_start, user_id, booked_by) VALUES ($1,$2,$3,$4,$5)`,
-      [a.schedule_id, a.position_id, a.slot_start, a.user_id, req.user!.id]);
+    await q(`INSERT INTO appointment_bookings (schedule_id, position_id, slot_start, user_id, booked_by, note) VALUES ($1,$2,$3,$4,$5,$6)`,
+      [a.schedule_id, a.position_id, a.slot_start, a.user_id, req.user!.id, a.note ?? '']);
   } catch (e: any) {
     if (e?.code === '23505') {
       throw bad(String(e.constraint ?? '').includes('user_id')
@@ -372,13 +395,13 @@ appointmentsRouter.get('/schedules/:id/export.csv', h(async (req, res) => {
   const s = await getSchedule(intParam(req.params.id));
   if (s.status === 'draft' && !canManage(req.user!)) throw notFound('Appointment schedule');
   const rows = await q<any>(
-    `SELECT b.slot_start, p.name AS position, u.display_name, u.ingame_name, a.tag
+    `SELECT b.slot_start, p.name AS position, u.display_name, u.ingame_name, a.tag, b.note
        FROM appointment_bookings b JOIN appointment_positions p ON p.id = b.position_id JOIN users u ON u.id = b.user_id
        LEFT JOIN alliance_members am ON am.user_id = u.id LEFT JOIN alliances a ON a.id = am.alliance_id
       WHERE b.schedule_id = $1 ORDER BY b.slot_start, p.sort, p.name`, [s.id]);
   const end = (d: Date) => new Date(new Date(d).getTime() + s.slot_minutes * 60_000);
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="appointments-${s.id}.csv"`);
-  res.send(toCsv([['Start (UTC)', 'End (UTC)', 'Position', 'Player', 'In-game name', 'Alliance'],
-    ...rows.map((r) => [fmtUtc(r.slot_start), fmtUtc(end(r.slot_start)), r.position, r.display_name, r.ingame_name ?? '', r.tag ?? ''])]));
+  res.send(toCsv([['Start (UTC)', 'End (UTC)', 'Position', 'Player', 'In-game name', 'Alliance', 'Comment'],
+    ...rows.map((r) => [fmtUtc(r.slot_start), fmtUtc(end(r.slot_start)), r.position, r.display_name, r.ingame_name ?? '', r.tag ?? '', r.note ?? ''])]));
 }));
