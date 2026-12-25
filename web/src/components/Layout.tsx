@@ -8,6 +8,7 @@ import { api } from '../lib/api';
 import { useSession } from '../lib/session';
 import { LANGS, t, type Lang } from '../lib/i18n';
 import { APP_VERSION } from '../version';
+import { ChristmasBanner, Snowfall, SnowToggle, useChristmas, useSnowSetting } from './Christmas';
 
 const nav = [
   { group: 'Kingdom', items: [
@@ -60,12 +61,16 @@ export function Layout() {
     navigate('/login');
   }
 
+  const xmas = useChristmas();
+  const [snow, setSnow] = useSnowSetting();
+
   return (
     <div className="shell">
+      {xmas && snow && <Snowfall />}
       <aside className={`sidebar ${open ? 'open' : ''}`} aria-label={t('Main navigation')}>
         <div className="brand">
           <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden><path d="M7 23V12l4 3 5-6 5 6 4-3v11z" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" /></svg>
-          <div><b>{t('Kingdom')}</b><span>{t('Command Center')}</span></div>
+          <div><b>{t('Kingdom')}</b><span>{xmas ? t('Merry Christmas') : t('Command Center')}</span></div>
           <button className="icon-btn only-mobile" onClick={() => setOpen(false)} aria-label={t('Close menu')}><X size={18} /></button>
         </div>
         <nav>
@@ -101,6 +106,7 @@ export function Layout() {
               {LANGS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}
             </select>
           </label>
+          {xmas && <SnowToggle on={snow} onChange={setSnow} />}
           <button className="icon-btn" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
             aria-label={theme === 'dark' ? t('Switch to light theme') : t('Switch to dark theme')}>
             {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
@@ -118,7 +124,10 @@ export function Layout() {
           </NavLink>
           <button className="icon-btn" onClick={logout} aria-label={t('Sign out')}><LogOut size={18} /></button>
         </header>
-        <main className="content" id="main"><Outlet /></main>
+        <main className="content" id="main">
+          {xmas && <ChristmasBanner />}
+          <Outlet />
+        </main>
       </div>
     </div>
   );

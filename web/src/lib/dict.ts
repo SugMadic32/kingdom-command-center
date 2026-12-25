@@ -1040,4 +1040,9 @@ export const dict: Record<string, [string, string, string]> = {
   "Type their in-game name. They will not get reminders, because they have no account.": ["게임 내 이름을 입력하세요. 계정이 없으므로 알림은 받지 못합니다.", "Tapez son nom en jeu. Il ne recevra pas de rappels, car il n'a pas de compte.", "Ketik nama dalam game mereka. Mereka tidak akan menerima pengingat karena tidak punya akun."],
   "Use \"{name}\" as a typed name": ["\"{name}\"을(를) 입력한 이름으로 사용", "Utiliser « {name} » comme nom saisi", "Gunakan \"{name}\" sebagai nama ketik"],
   "A player with this name already holds another position at this time.": ["이 이름의 플레이어가 이 시간에 이미 다른 직위를 맡고 있습니다.", "Un joueur de ce nom occupe déjà un autre poste à cette heure.", "Pemain dengan nama ini sudah memegang posisi lain pada waktu ini."],
+  "Merry Christmas": ["메리 크리스마스", "Joyeux Noël", "Selamat Natal"],
+  "Merry Christmas, Kingdom!": ["메리 크리스마스, 왕국 여러분!", "Joyeux Noël, Royaume !", "Selamat Natal, Kerajaan!"],
+  "Thank you for building, rallying and planning together this year.": ["올해 함께 건설하고, 집결하고, 계획해 주셔서 감사합니다.", "Merci d'avoir construit, rallié et planifié ensemble cette année.", "Terima kasih telah membangun, rally, dan merencanakan bersama tahun ini."],
+  "Turn snow off": ["눈 끄기", "Désactiver la neige", "Matikan salju"],
+  "Turn snow on": ["눈 켜기", "Activer la neige", "Nyalakan salju"],
 };
