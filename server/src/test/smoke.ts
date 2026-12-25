@@ -282,6 +282,16 @@ check('other member cannot edit slot comment', (await member.req('PATCH', `/appo
 check('holder edits slot comment', (await leader.req('PATCH', `/appointments/bookings/${heldBk.id}`, { note: '40 days speedup, online 06:00' })).status === 200);
 check('manager edits slot comment', (await admin.req('PATCH', `/appointments/bookings/${heldBk.id}`, { note: '40 days speedup' })).status === 200);
 check('comment in CSV export', String((await admin.req('GET', `/appointments/schedules/${gs.id}/export.csv`)).body).includes('40 days speedup'));
+check('admin types a name for a player with no account', (await admin.req('POST', `/appointments/schedules/${gs.id}/bookings`, { position_id: chief.id, slot_start: g(2), guest_name: 'Rekla (no account)', note: 'via Discord' })).status === 201);
+check('member cannot type a name', (await member.req('POST', `/appointments/schedules/${gs.id}/bookings`, { position_id: chief.id, slot_start: g(3), guest_name: 'Someone' })).status === 403);
+check('name and member together rejected', (await admin.req('POST', `/appointments/schedules/${gs.id}/bookings`, { position_id: chief.id, slot_start: g(3), guest_name: 'X', user_id: ids.member })).status === 400);
+const gView = (await member.req('GET', `/appointments/schedules/${gs.id}`)).body.bookings.find((b: any) => b.guest_name);
+check('typed name shows in the slot', gView?.display_name === 'Rekla (no account)' && gView.user_id === null && gView.note === 'via Discord');
+check('same typed name blocked at the same time', (await admin.req('GET', '/appointments/positions')).body.positions.length > 1 &&
+  (await admin.req('POST', `/appointments/schedules/${gs.id}/bookings`, { position_id: (await admin.req('GET', '/appointments/positions')).body.positions.find((p: any) => p.id !== chief.id).id, slot_start: g(2), guest_name: 'rekla (no account)' })).status === 400);
+check('member cannot remove typed name', (await member.req('DELETE', `/appointments/bookings/${gView.id}`)).status === 403);
+check('typed name in CSV', String((await admin.req('GET', `/appointments/schedules/${gs.id}/export.csv`)).body).includes('Rekla (no account)'));
+check('admin removes typed name', (await admin.req('DELETE', `/appointments/bookings/${gView.id}`)).status === 200);
 const memberApp = kingView.applications.find((x: any) => x.user_id === ids.member);
 check('cannot approve a second person for a held slot', (await admin.req('POST', `/appointments/applications/${memberApp.id}/approve`)).status === 400);
 check('approved member notified', (await leader.req('GET', '/me/notifications')).body.notifications.filter((n: any) => n.kind === 'appointment_assigned').length >= 2);

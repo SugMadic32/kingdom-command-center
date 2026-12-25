@@ -177,7 +177,7 @@ appointmentsRouter.delete('/schedules/:id', manager, h(async (req, res) => {
   const s = await getSchedule(intParam(req.params.id));
   const affected = await q<{ user_id: number; slot_start: Date; position: string }>(
     `SELECT b.user_id, b.slot_start, p.name AS position FROM appointment_bookings b JOIN appointment_positions p ON p.id = b.position_id
-      WHERE b.schedule_id = $1 AND b.slot_start > now()`, [s.id]);
+      WHERE b.schedule_id = $1 AND b.slot_start > now() AND b.user_id IS NOT NULL`, [s.id]);
   await q('DELETE FROM appointment_schedules WHERE id = $1', [s.id]);
   for (const a of affected) {
     await notifyUsers([a.user_id], { kind: 'appointment_removed', tkey: 'appointment_removed',
@@ -195,8 +195,9 @@ appointmentsRouter.get('/schedules/:id', h(async (req, res) => {
     `SELECT p.* FROM appointment_schedule_positions sp JOIN appointment_positions p ON p.id = sp.position_id
       WHERE sp.schedule_id = $1 ORDER BY p.sort, p.name`, [s.id]);
   const bookings = await q(
-    `SELECT b.id, b.position_id, b.slot_start, b.user_id, b.note, u.display_name, u.ingame_name, a.tag AS alliance_tag
-       FROM appointment_bookings b JOIN users u ON u.id = b.user_id
+    `SELECT b.id, b.position_id, b.slot_start, b.user_id, b.note, b.guest_name,
+            COALESCE(u.display_name, b.guest_name) AS display_name, u.ingame_name, a.tag AS alliance_tag
+       FROM appointment_bookings b LEFT JOIN users u ON u.id = b.user_id
        LEFT JOIN alliance_members am ON am.user_id = u.id LEFT JOIN alliances a ON a.id = am.alliance_id
       WHERE b.schedule_id = $1 ORDER BY b.slot_start`, [s.id]);
   const mgr = canManage(u);
@@ -233,9 +234,14 @@ appointmentsRouter.post('/schedules/:id/bookings', h(async (req, res) => {
   const b = z.object({
     position_id: z.number().int().positive(), slot_start: z.string().datetime({ offset: true }),
     user_id: z.number().int().positive().optional(), note: z.string().trim().max(200).default(''),
+    guest_name: z.string().trim().min(1).max(60).optional(),
   }).parse(req.body);
   const mgr = canManage(u);
-  const target = b.user_id ?? u.id;
+  // A typed name = a player without a website account. Managers only.
+  const guest = b.guest_name ?? null;
+  if (guest && !mgr) throw forbidden('Only appointment managers can book for other members.');
+  if (guest && b.user_id) throw bad('Choose a member or type a name, not both.');
+  const target: number | null = guest ? null : (b.user_id ?? u.id);
   if (target !== u.id && !mgr) throw forbidden('Only appointment managers can book for other members.');
   const slot = new Date(b.slot_start);
   checkSlot(s, slot);
@@ -251,23 +257,24 @@ appointmentsRouter.post('/schedules/:id/bookings', h(async (req, res) => {
       if ((n?.n ?? 0) >= s.max_per_member) throw bad('You have reached the booking limit for this schedule.');
     }
   }
-  if (!(await one('SELECT 1 FROM users WHERE id = $1 AND deleted_at IS NULL', [target]))) throw notFound('Member');
+  if (target && !(await one('SELECT 1 FROM users WHERE id = $1 AND deleted_at IS NULL', [target]))) throw notFound('Member');
   let row;
   try {
     row = await one(
-      `INSERT INTO appointment_bookings (schedule_id, position_id, slot_start, user_id, booked_by, note)
-       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`, [s.id, b.position_id, slot, target, u.id, b.note]);
+      `INSERT INTO appointment_bookings (schedule_id, position_id, slot_start, user_id, guest_name, booked_by, note)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`, [s.id, b.position_id, slot, target, guest, u.id, b.note]);
   } catch (e: any) {
     if (e?.code === '23505') {
-      throw bad(String(e.constraint ?? '').includes('user_id')
-        ? 'That member already holds another position at this time.'
+      const c = String(e.constraint ?? '');
+      throw bad(c.includes('guest') ? 'A player with this name already holds another position at this time.'
+        : c.includes('user_id') ? 'That member already holds another position at this time.'
         : 'Someone already booked this slot. Pick another one.');
     }
     throw e;
   }
   const pos = await one<{ name: string }>('SELECT name FROM appointment_positions WHERE id = $1', [b.position_id]);
-  await audit(u.id, 'book', 'appointment_schedule', s.id, { position: pos?.name, slot: slot.toISOString(), user_id: target });
-  if (target !== u.id) {
+  await audit(u.id, 'book', 'appointment_schedule', s.id, { position: pos?.name, slot: slot.toISOString(), user_id: target, guest_name: guest });
+  if (target && target !== u.id) {
     await notifyUsers([target], { kind: 'appointment_assigned', tkey: 'appointment_assigned',
       params: { position: pos?.name ?? '', schedule: s.name, time: fmtUtc(slot) }, link: `/appointments/${s.id}` });
   }
@@ -276,8 +283,8 @@ appointmentsRouter.post('/schedules/:id/bookings', h(async (req, res) => {
 
 appointmentsRouter.delete('/bookings/:id', h(async (req, res) => {
   const u = req.user!;
-  const bk = await one<{ id: number; schedule_id: number; user_id: number; slot_start: Date; position: string }>(
-    `SELECT b.id, b.schedule_id, b.user_id, b.slot_start, p.name AS position FROM appointment_bookings b
+  const bk = await one<{ id: number; schedule_id: number; user_id: number | null; guest_name: string | null; slot_start: Date; position: string }>(
+    `SELECT b.id, b.schedule_id, b.user_id, b.guest_name, b.slot_start, p.name AS position FROM appointment_bookings b
        JOIN appointment_positions p ON p.id = b.position_id WHERE b.id = $1`, [intParam(req.params.id)]);
   if (!bk) throw notFound('Booking');
   const s = await getSchedule(bk.schedule_id);
@@ -286,8 +293,8 @@ appointmentsRouter.delete('/bookings/:id', h(async (req, res) => {
   if (!mgr && new Date(bk.slot_start).getTime() <= Date.now()) throw bad('This slot has already started.');
   if (!mgr && s.status === 'closed') throw bad('This schedule is closed. Ask an appointment manager.');
   await q('DELETE FROM appointment_bookings WHERE id = $1', [bk.id]);
-  await audit(u.id, 'unbook', 'appointment_schedule', s.id, { position: bk.position, slot: new Date(bk.slot_start).toISOString(), user_id: bk.user_id });
-  if (bk.user_id !== u.id) {
+  await audit(u.id, 'unbook', 'appointment_schedule', s.id, { position: bk.position, slot: new Date(bk.slot_start).toISOString(), user_id: bk.user_id, guest_name: bk.guest_name });
+  if (bk.user_id && bk.user_id !== u.id) {
     await notifyUsers([bk.user_id], { kind: 'appointment_removed', tkey: 'appointment_removed',
       params: { position: bk.position, schedule: s.name, time: fmtUtc(bk.slot_start) }, link: `/appointments/${s.id}` });
   }
@@ -395,8 +402,9 @@ appointmentsRouter.get('/schedules/:id/export.csv', h(async (req, res) => {
   const s = await getSchedule(intParam(req.params.id));
   if (s.status === 'draft' && !canManage(req.user!)) throw notFound('Appointment schedule');
   const rows = await q<any>(
-    `SELECT b.slot_start, p.name AS position, u.display_name, u.ingame_name, a.tag, b.note
-       FROM appointment_bookings b JOIN appointment_positions p ON p.id = b.position_id JOIN users u ON u.id = b.user_id
+    `SELECT b.slot_start, p.name AS position, COALESCE(u.display_name, b.guest_name) AS display_name,
+            COALESCE(u.ingame_name, b.guest_name) AS ingame_name, a.tag, b.note
+       FROM appointment_bookings b JOIN appointment_positions p ON p.id = b.position_id LEFT JOIN users u ON u.id = b.user_id
        LEFT JOIN alliance_members am ON am.user_id = u.id LEFT JOIN alliances a ON a.id = am.alliance_id
       WHERE b.schedule_id = $1 ORDER BY b.slot_start, p.sort, p.name`, [s.id]);
   const end = (d: Date) => new Date(new Date(d).getTime() + s.slot_minutes * 60_000);

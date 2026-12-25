@@ -1032,4 +1032,12 @@ export const dict: Record<string, [string, string, string]> = {
   "You can only edit your own comment.": ["본인의 댓글만 수정할 수 있습니다.", "Vous ne pouvez modifier que votre propre commentaire.", "Anda hanya bisa mengubah komentar Anda sendiri."],
   "Your comment:": ["내 댓글:", "Votre commentaire :", "Komentar Anda:"],
   "{n}/200. Leaders and the King see this when choosing.": ["{n}/200. 간부와 왕이 선택할 때 이 내용을 봅니다.", "{n}/200. Les chefs et le Roi le voient au moment de choisir.", "{n}/200. Pemimpin dan Raja melihat ini saat memilih."],
+  "Assign by name": ["이름으로 배정", "Attribuer par nom", "Tetapkan dengan nama"],
+  "Choose a member or type a name, not both.": ["멤버를 선택하거나 이름을 입력하세요. 둘 다는 안 됩니다.", "Choisissez un membre ou tapez un nom, pas les deux.", "Pilih anggota atau ketik nama, bukan keduanya."],
+  "Comment (optional)": ["댓글 (선택)", "Commentaire (facultatif)", "Komentar (opsional)"],
+  "No account": ["계정 없음", "Sans compte", "Tanpa akun"],
+  "Player not on the website?": ["웹사이트에 없는 플레이어인가요?", "Joueur absent du site ?", "Pemain belum ada di situs?"],
+  "Type their in-game name. They will not get reminders, because they have no account.": ["게임 내 이름을 입력하세요. 계정이 없으므로 알림은 받지 못합니다.", "Tapez son nom en jeu. Il ne recevra pas de rappels, car il n'a pas de compte.", "Ketik nama dalam game mereka. Mereka tidak akan menerima pengingat karena tidak punya akun."],
+  "Use \"{name}\" as a typed name": ["\"{name}\"을(를) 입력한 이름으로 사용", "Utiliser « {name} » comme nom saisi", "Gunakan \"{name}\" sebagai nama ketik"],
+  "A player with this name already holds another position at this time.": ["이 이름의 플레이어가 이 시간에 이미 다른 직위를 맡고 있습니다.", "Un joueur de ce nom occupe déjà un autre poste à cette heure.", "Pemain dengan nama ini sudah memegang posisi lain pada waktu ini."],
 };

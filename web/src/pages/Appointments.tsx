@@ -263,9 +263,10 @@ export function AppointmentDetail() {
 
   const reload = state.reload;
   const clearDraft = (position: any, slot: string) => setDrafts((m) => { const c = { ...m }; delete c[key(position.id, slot)]; return c; });
-  const book = async (position: any, slot: string, userId?: number, note = '') => {
-    const ok = await run(() => api(`/appointments/schedules/${id}/bookings`, { body: { position_id: position.id, slot_start: slot, note, ...(userId ? { user_id: userId } : {}) } }),
-      userId && userId !== user!.id ? t('Member assigned') : t('Slot booked'));
+  const book = async (position: any, slot: string, userId?: number, note = '', guestName?: string) => {
+    const ok = await run(() => api(`/appointments/schedules/${id}/bookings`, { body: { position_id: position.id, slot_start: slot, note,
+      ...(guestName ? { guest_name: guestName } : userId ? { user_id: userId } : {}) } }),
+      guestName || (userId && userId !== user!.id) ? t('Member assigned') : t('Slot booked'));
     if (ok) { clearDraft(position, slot); reload(); }
     return !!ok;
   };
@@ -403,7 +404,7 @@ export function AppointmentDetail() {
         const started = new Date(b.slot_start).getTime() <= now;
         const canCancel = v.can_manage || (mine && !started && s.status !== 'closed');
         return <span className="cell-actions">
-          <span className="holder">{holderName(b)}{mine && <Tag tone="gold">{t('You')}</Tag>}</span>
+          <span className="holder">{holderName(b)}{mine && <Tag tone="gold">{t('You')}</Tag>}{b.guest_name && v.can_manage && <Tag tone="muted">{t('No account')}</Tag>}</span>
           {canCancel && <button className="icon-btn sm" onClick={() => cancel(b)} aria-label={mine ? t('Cancel slot') : t('Remove')}><X size={14} /></button>}
         </span>;
       };
@@ -537,7 +538,8 @@ export function AppointmentDetail() {
             })()}
           </div>
           {assign && <AssignModal position={assign.position} slot={assign.slot} tz={user!.time_zone}
-            onClose={() => setAssign(null)} onPick={async (uid) => { await book(assign.position, assign.slot, uid); setAssign(null); }} />}
+            onClose={() => setAssign(null)} onPick={async (uid) => { await book(assign.position, assign.slot, uid); setAssign(null); }}
+            onPickName={async (name, note) => { if (await book(assign.position, assign.slot, undefined, note, name)) setAssign(null); }} />}
           {editing && <ScheduleForm existing={s} existingPositions={d.positions.map((p: any) => p.id)} onClose={() => setEditing(false)} onSaved={reload} />}
           {noteEdit && <CommentModal {...noteEdit} onClose={() => setNoteEdit(null)} />}
           {copyText && (
@@ -551,9 +553,20 @@ export function AppointmentDetail() {
   );
 }
 
-function AssignModal({ position, slot, tz, onClose, onPick }: { position: any; slot: string; tz: string; onClose: () => void; onPick: (uid: number) => void }) {
+function AssignModal({ position, slot, tz, onClose, onPick, onPickName }: {
+  position: any; slot: string; tz: string; onClose: () => void; onPick: (uid: number) => void;
+  onPickName: (name: string, note: string) => Promise<void>;
+}) {
   const { user } = useSession();
   const [term, setTerm] = useState('');
+  const [name, setName] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function assignName(e: FormEvent) {
+    e.preventDefault();
+    if (!name.trim()) return;
+    setBusy(true); await onPickName(name.trim(), note.trim()); setBusy(false);
+  }
   const results = useLoad<any>(`/appointments/members?q=${encodeURIComponent(term)}`, [term]);
   return (
     <Modal title={t('Assign {position}', { position: position.name })} onClose={onClose}>
@@ -568,7 +581,17 @@ function AssignModal({ position, slot, tz, onClose, onPick }: { position: any; s
               <Button onClick={() => onPick(u.id)}>{t('Assign')}</Button>
             </li>
           ))}</ul>
-        ) : <Empty title={t('No matching players')} />}</Async>
+        ) : <div className="stack">
+            <Empty title={t('No matching players')} />
+            {term.trim() && <Button onClick={() => setName(term.trim())}>{t('Use "{name}" as a typed name', { name: term.trim() })}</Button>}
+          </div>}</Async>
+        <form className="stack typed-name" onSubmit={assignName}>
+          <span className="field-label">{t('Player not on the website?')}</span>
+          <p className="muted small">{t('Type their in-game name. They will not get reminders, because they have no account.')}</p>
+          <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} placeholder={t('In-game name')} aria-label={t('In-game name')} />
+          <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} placeholder={t('Comment (optional)')} aria-label={t('Comment (optional)')} />
+          <Button variant="primary" type="submit" busy={busy} disabled={!name.trim()}>{t('Assign by name')}</Button>
+        </form>
       </div>
     </Modal>
   );
