@@ -45,7 +45,9 @@ keys = sorted(k for k in keys if k.strip() and not k.startswith('/') and k not i
 if '--missing' in sys.argv:
     dict_src = open(os.path.join(root, 'web/src/lib/dict.ts'), encoding='utf-8').read() if os.path.exists(os.path.join(root, 'web/src/lib/dict.ts')) else ''
     have = set(json.loads(m) for m in re.findall(r'^\s*("(?:[^"\\]|\\.)*")\s*:', dict_src, re.M))
-    missing = [k for k in keys if k not in have]
+    uk_path = os.path.join(root, 'web/src/lib/dict_uk.ts')
+    have_uk = set(json.loads(m) for m in re.findall(r'^\s*("(?:[^"\\]|\\.)*")\s*:', open(uk_path, encoding='utf-8').read(), re.M)) if os.path.exists(uk_path) else set()
+    missing = [k for k in keys if k not in have] + [k + '  (uk)' for k in keys if k not in have_uk]
     print(json.dumps(missing, ensure_ascii=False, indent=0)); print(f'# {len(missing)} missing of {len(keys)}', file=sys.stderr)
     sys.exit(1 if missing else 0)
 print(json.dumps(keys, ensure_ascii=False, indent=0)); print(f'# {len(keys)} keys', file=sys.stderr)

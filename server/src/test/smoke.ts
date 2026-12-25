@@ -1,3 +1,4 @@
+import { render } from '../lib/i18n';
 export {};
 /**
  * End-to-end checks against a real PostgreSQL database.
@@ -128,6 +129,15 @@ check('export uses TG labels', typeof exp2.body === 'string' && exp2.body.includ
 
 console.log('Languages');
 check('language set to Korean', (await member.req('PATCH', '/me/profile', { language: 'ko' })).status === 200 && (await member.req('GET', '/auth/me')).body.user.language === 'ko');
+{
+  const ukc = new Client();
+  check('register in Ukrainian', (await ukc.req('POST', '/auth/register', { email: 'uk@example.com', password: 'correct-horse-9', display_name: 'Olena', ingame_name: 'Olena', language: 'uk' })).status === 201 &&
+    (await ukc.req('GET', '/auth/me')).body.user.language === 'uk');
+  check('switch to Ukrainian in settings', (await member.req('PATCH', '/me/profile', { language: 'uk' })).status === 200 && (await member.req('GET', '/auth/me')).body.user.language === 'uk');
+  const r = render('uk', 'appointment_assigned', { position: 'Chief Minister', schedule: 'S2', time: '10:00' });
+  check('notifications render in Ukrainian', r?.title === 'Вам надано посаду Chief Minister');
+  await member.req('PATCH', '/me/profile', { language: 'ko' });
+}
 check('unknown language rejected', (await member.req('PATCH', '/me/profile', { language: 'xx' })).status === 400);
 
 console.log('Plans & privacy');

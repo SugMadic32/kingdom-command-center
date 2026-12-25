@@ -29,7 +29,7 @@ meRouter.patch('/profile', h(async (req, res) => {
     display_name: z.string().trim().min(2).max(40),
     ingame_name: z.string().trim().max(40).nullable(),
     time_zone: z.string().max(60),
-    language: z.enum(['en', 'ko', 'fr', 'id']),
+    language: z.enum(['en', 'ko', 'fr', 'id', 'uk']),
     share_inventory: z.boolean(),
     share_buildings: z.boolean(),
     notify_site: z.boolean(),

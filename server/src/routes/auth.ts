@@ -22,7 +22,7 @@ authRouter.post('/register', limiter, h(async (req, res) => {
     display_name: z.string().trim().min(2).max(40),
     ingame_name: z.string().trim().max(40).optional(),
     time_zone: z.string().max(60).optional(),
-    language: z.enum(['en', 'ko', 'fr', 'id']).optional(),
+    language: z.enum(['en', 'ko', 'fr', 'id', 'uk']).optional(),
   }).parse(req.body);
   if (b.time_zone && !validTimeZone(b.time_zone)) throw bad('time_zone: unknown time zone');
 
